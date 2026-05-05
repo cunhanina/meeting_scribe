@@ -1,4 +1,6 @@
-# 🎙️ Meeting Scribe
+<div align="center">
+
+# <img src="assets/icon.png" align="center" width="48"> Meeting Scribe
 
 ![Python](https://img.shields.io/badge/Python-3.11+-blue.svg?logo=python&logoColor=white)
 ![AI ASR](https://img.shields.io/badge/ASR-faster--whisper-yellow)
@@ -6,7 +8,11 @@
 ![Environment](https://img.shields.io/badge/Env-macOS_%7C_Windows_%7C_Linux-green)
 ![Package Manager](https://img.shields.io/badge/Package-uv-purple)
 
-A privacy-first, 100% local desktop application for meeting transcription and summarization. Built with a brutalist, minimalist monochrome GUI, it combines raw audio engineering with state-of-the-art local AI models.
+**Privacy-first, 100% local desktop application for meeting transcription and summarization.**
+
+</div>
+
+---
 
 **The Problem:** Modern corporate environments require accurate meeting minutes and summaries. However, cloud-based transcription tools compromise data privacy, require expensive subscriptions, and fail to provide customizable, locally-processed outputs.
 
@@ -46,7 +52,7 @@ This application is structured around a decoupled, thread-safe architecture:
 ### Installation
 1. Clone the repository:
    ```bash
-   git clone https://github.com/maxykoin/meeting_scribe.git
+   git clone https://github.com/cunhanina/meeting_scribe.git
    cd meeting_scribe
    ```
 2. Sync the dependencies and virtual environment using `uv`:
@@ -67,6 +73,6 @@ This application is structured around a decoupled, thread-safe architecture:
 **Data Science · Industrial Automation · Software Engineering**
 
 [![LinkedIn](https://img.shields.io/badge/Connect-LinkedIn-blue?style=for-the-badge&logo=linkedin)](https://www.linkedin.com/in/nscunha/)
-[![GitHub](https://img.shields.io/badge/Follow-GitHub-181717?style=for-the-badge&logo=github)](https://github.com/maxykoin)
+[![GitHub](https://img.shields.io/badge/Follow-GitHub-181717?style=for-the-badge&logo=github)](https://github.com/cunhanina)
 
 </div>
