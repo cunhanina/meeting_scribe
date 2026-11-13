@@ -76,10 +76,11 @@ class Transcriber:
 
     def transcribe(
         self,
-        wav_path: str,
+        audio_path: str,
         language: Optional[str] = None,
         on_segment: Optional[Callable[[TranscriptionSegment], None]] = None,
         on_progress: Optional[Callable[[str], None]] = None,
+        cancel_event: Optional[threading.Event] = None,
     ) -> list[TranscriptionSegment]:
 
         if self._model is None:
@@ -96,28 +97,20 @@ class Transcriber:
                 lang_to_use = language or self._language
 
                 segments, info = self._model.transcribe(  # type: ignore[union-attr]
-                    wav_path,
-                    language=lang_to_use,           
+                    audio_path,
+                    language=lang_to_use,
                     beam_size=5,
-                    best_of=5,                      
+                    best_of=5,
                     patience=1.0,
-                    
-                    # --- THE FIXES ---
-                    # Removed initial_prompt completely so it stops bleeding into the text
-                    condition_on_previous_text=False, 
-                    
-                    # Re-enable VAD to skip the intro silence, but make it very forgiving
-                    vad_filter=True,                 
+                    condition_on_previous_text=False,
+                    vad_filter=True,
                     vad_parameters={
-                        "min_silence_duration_ms": 2000, # Only cuts if there is 2 full seconds of dead silence
-                        "speech_pad_ms": 500,            # Leaves a 0.5s buffer around speech so words aren't chopped
+                        "min_silence_duration_ms": 2000,
+                        "speech_pad_ms": 500,
                     },
-                    
-                    # Balanced thresholds: won't drop quiet speech, but won't hallucinate on pure noise
-                    no_speech_threshold=0.6,         
-                    log_prob_threshold=-1.0,          
-                    compression_ratio_threshold=2.8,  
-                    
+                    no_speech_threshold=0.6,
+                    log_prob_threshold=-1.0,
+                    compression_ratio_threshold=2.8,
                     word_timestamps=False,
                 )
 
@@ -125,11 +118,15 @@ class Transcriber:
             cb_prog(f"Idioma detectado: {detected_lang.upper()}")
 
             for seg in segments:
+                if cancel_event is not None and cancel_event.is_set():
+                    cb_prog(f"Transcrição cancelada — {len(segments_out)} segmentos.")
+                    break
                 segment = TranscriptionSegment(start=seg.start, end=seg.end, text=seg.text)
                 segments_out.append(segment)
                 cb_seg(segment)
 
-            cb_prog(f"Transcrição concluída — {len(segments_out)} segmentos.")
+            if cancel_event is None or not cancel_event.is_set():
+                cb_prog(f"Transcrição concluída — {len(segments_out)} segmentos.")
             return segments_out
 
         except Exception as exc:
