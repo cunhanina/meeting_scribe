@@ -1,12 +1,24 @@
 [project]
 name = "meeting-scribe"
-version = "0.1.0"
-description = "Add your description here"
+version = "0.2.0"
+description = "Privacy-first local desktop application for recording, transcribing, and summarizing classes and meetings."
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = [
+    "customtkinter>=5.2.0",
+    "sounddevice>=0.4.6",
+    "numpy>=1.24.0",
+    "scipy>=1.11.0",
+    "faster-whisper>=1.0.0",
+    "requests>=2.31.0",
+]
 
 [dependency-groups]
 dev = [
     "pillow>=12.2.0",
+    "pytest>=8.0.0",
 ]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

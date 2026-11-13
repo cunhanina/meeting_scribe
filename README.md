@@ -1,78 +1,156 @@
 <div align="center">
 
-# <img src="assets/icon.png" align="center" width="48"> Meeting Scribe
+<img src="assets/icon.png" width="72" alt="Meeting Scribe Icon" />
 
-![Python](https://img.shields.io/badge/Python-3.11+-blue.svg?logo=python&logoColor=white)
-![AI ASR](https://img.shields.io/badge/ASR-faster--whisper-yellow)
-![LLM](https://img.shields.io/badge/LLM-Ollama-black)
-![Environment](https://img.shields.io/badge/Env-macOS_%7C_Windows_%7C_Linux-green)
-![Package Manager](https://img.shields.io/badge/Package-uv-purple)
+# Meeting Scribe
 
-**Privacy-first, 100% local desktop application for meeting transcription and summarization.**
+**Privacy-first, 100% local desktop app for transcribing classes, lectures, and meetings into structured study notes.**
+
+[![Python](https://img.shields.io/badge/Python-3.11+-111111?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
+[![ASR](https://img.shields.io/badge/ASR-faster--whisper-111111?style=flat-square)](https://github.com/SYSTRAN/faster-whisper)
+[![LLM](https://img.shields.io/badge/LLM-Ollama-111111?style=flat-square)](https://ollama.com/)
+[![uv](https://img.shields.io/badge/Package-uv-111111?style=flat-square)](https://docs.astral.sh/uv/)
+[![CI](https://img.shields.io/github/actions/workflow/status/cunhanina/meeting_scribe/ci.yml?style=flat-square&label=Tests)](https://github.com/cunhanina/meeting_scribe/actions)
+[![Platform](https://img.shields.io/badge/macOS-ScreenCaptureKit-111111?style=flat-square&logo=apple&logoColor=white)](#macos-system-audio-setup)
 
 </div>
 
 ---
 
-**The Problem:** Modern corporate environments require accurate meeting minutes and summaries. However, cloud-based transcription tools compromise data privacy, require expensive subscriptions, and fail to provide customizable, locally-processed outputs.
+## Overview
 
-**The Solution:** A standalone application that bridges raw audio capture with local AI inference. This repository provides a multi-threaded architecture capable of capturing system and microphone audio simultaneously, transcribing it via Whisper, and generating structured executive summaries using local Ollama models—all without a single byte of data leaving your machine.
+Cloud transcription tools compromise privacy, lock features behind subscriptions, and require fragile virtual audio cables on macOS just to record a lecture without microphone bleed.
+
+**Meeting Scribe** solves this with a minimal, monochrome desktop application that runs **100% locally**:
+
+1. **Captures pure computer audio** on macOS via a native Swift `ScreenCaptureKit` tap (zero microphone bleed, no BlackHole required)—or records microphone / dual-channel audio.
+2. **Transcribes locally** using `faster-whisper` (CTranslate2) with forgiving VAD and real-time segment streaming.
+3. **Synthesizes structured notes** using local **Ollama** models—turning 1–2 hour classes into study-ready Markdown without a single byte leaving your machine.
 
 ---
 
-## 📸 Capabilities
-* **Dual-Channel Audio Mixing:** Captures both physical microphone and virtual system audio simultaneously, using non-blocking queues and thread-safe Numpy arrays to prevent timeline dropouts.
-* **Aggressive ASR Tuning:** Custom-tuned `faster-whisper` integration that bypasses standard Voice Activity Detection (VAD) fail-safes to ensure 100% transcription capture even in noisy or overlapping meeting environments.
-* **Asynchronous AI Summarization:** Interfaces with the local Ollama REST API to stream token-by-token contextual summaries and action items in both English and Brazilian Portuguese.
-* **Modern Geometric GUI:** A bespoke, stark monochrome graphical interface built on `customtkinter`, featuring real-time VU meters, seamless tab switching, and dynamic loading overlays.
-* **Markdown Export:** Automated generation of `.md` files containing detailed metadata, the executive summary, and the full timestamped transcription.
+## Quick Start
 
-## 🛠 Tech Stack
-| Component | Technology | Description |
-| :--- | :--- | :--- |
-| **Frontend** | CustomTkinter | Python UI library used for the stark monochrome aesthetic |
-| **Audio Processing** | Sounddevice & Numpy | Real-time audio capture, channel mixing, and RMS level calculation |
-| **Transcription** | faster-whisper | CTranslate2-based implementation of OpenAI's Whisper model |
-| **Summarization** | Ollama | Local LLM runner for executing Llama/Mistral/Gemma models |
-| **Dependency Management** | uv | Extremely fast Python package and environment manager |
+### 1. Prerequisites
+- **Python 3.11+**
+- **[Ollama](https://ollama.com/)** with at least one local model pulled:
+  ```bash
+  ollama pull llama3.2
+  ```
+- **macOS:** Xcode Command Line Tools (`xcode-select --install`) for native system audio capture.
 
-## 🧠 System Architecture
-This application is structured around a decoupled, thread-safe architecture:
-1.  **UI & Event Queue (Main Thread):** The graphical interface runs on the main thread, polling a standard `queue.Queue` at 50ms intervals to receive non-blocking updates (VU levels, transcription text, AI tokens) from background workers.
-2.  **Audio Layer (Background Threads):** Audio streams operate on dedicated daemon threads, safely mixing 16kHz mono audio channels before dumping them to a local `.wav` artifact.
-3.  **AI Inference (Background Threads):** Heavy computational tasks (model loading, Whisper transcription, and Ollama HTTP requests) are isolated in worker threads to prevent GUI freezing and ensure responsive user interaction.
+### 2. One-Command Install
+```bash
+git clone https://github.com/cunhanina/meeting_scribe.git
+cd meeting_scribe
+chmod +x setup.sh && ./setup.sh
+```
 
-## 🚀 Getting Started
+The setup script automatically installs `uv` (if needed), syncs Python dependencies, compiles the native macOS `ScreenCaptureKit` audio tap, and builds a double-clickable **`dist/Meeting Scribe.app`**.
 
-### Prerequisites
-* **Python 3.11+**
-* **[uv](https://docs.astral.sh/uv/)** installed on your system.
-* **[Ollama](https://ollama.com/)** installed and running locally.
+### 3. Launch
+```bash
+# macOS (double-click or drag to /Applications)
+open "dist/Meeting Scribe.app"
 
-### Installation
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/cunhanina/meeting_scribe.git
-   cd meeting_scribe
-   ```
-2. Sync the dependencies and virtual environment using `uv`:
-   ```bash
-   uv sync
-   ```
-3. Run the application:
-   ```bash
-   uv run main.py
-   ```
+# Or run from terminal
+make run        # or: uv run main.py
+```
+
+---
+
+## Features
+
+| Feature | Details |
+| :--- | :--- |
+| **Pure System Audio (macOS)** | Native `ScreenCaptureKit` helper (`MeetingScribeAudioTap.app`) captures only PC/class audio with zero mic bleed. Also supports virtual loopback cables (`BlackHole`, `VB-Cable`, `Stereo Mix`) and physical mics with `scipy` 16 kHz resampling. |
+| **Class & Meeting AI Modes** | **Lecture Notes** (Overview, Core Concepts, Detailed Notes, Formulas/Examples, Deadlines, Review Questions), **Study Flashcards** (Q&A + Glossary + Exam Topics), **Meeting Summary** (Executive Summary + Action Items table), and **Translate**. |
+| **Long-Lecture Map-Reduce** | Automatically chunks transcripts over 12,000 characters and synthesizes them sequentially so 1–2 hour classes never get silently truncated by local LLM context limits. |
+| **Bilingual & Auto-Detect** | Supports `Auto → EN`, `Auto → PT-BR`, `English`, and `Português (BR)`. |
+| **Non-Blocking Workflow** | Pause/Resume during breaks, load existing `.wav`/`.mp3`/`.m4a`/`.mp4` files, edit transcripts inline, cancel long jobs, and copy or export clean `.md` files. |
+| **Session History & Prefs** | Auto-saves sessions to `~/.meeting_scribe/sessions/` and remembers your preferred models, language, and audio source. |
+| **Minimalist Monochrome UI** | Built with `customtkinter`, `JetBrains Mono` / `SF Mono` typography, styled Markdown headings, live word/segment stats, and a real-time VU meter. |
+
+---
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
+| :--- | :--- |
+| `⌘R` / `Ctrl+R` | Start / Stop recording |
+| `⌘P` / `Ctrl+P` | Pause / Resume recording |
+| `⌘O` / `Ctrl+O` | Load existing audio or video file |
+| `⌘S` / `Ctrl+S` | Export notes & transcript to `.md` |
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    A["Audio Source\n(ScreenCaptureKit / Mic / Both)"] -->|16 kHz Mono PCM| B["AudioRecorder\n(Resample + Mixer + WAV)"]
+    C["Existing File\n(.mp3 / .m4a / .mp4 / .wav)"] --> D["Transcriber\n(faster-whisper + VAD)"]
+    B --> D
+    D -->|Segments + Timestamps| E["GUI Event Queue\n(50ms Main-Thread Poll)"]
+    E --> F["Summarizer\n(Ollama Streaming + Map-Reduce)"]
+    F -->|Styled Markdown| G["Exporter / Session History\n(.md & ~/.meeting_scribe)"]
+```
+
+### Project Structure
+```text
+meeting_scribe/
+├── main.py                      # Application entry point
+├── audio/
+│   ├── recorder.py              # Sounddevice, scipy 16kHz resampling, mixer, pause/resume
+│   └── macos_audio_tap.swift    # Native macOS ScreenCaptureKit pure system-audio tap
+├── ai/
+│   ├── transcriber.py           # faster-whisper wrapper with cancellation support
+│   └── summarizer.py            # Ollama streaming client + map-reduce for long lectures
+├── ui/
+│   └── app_window.py            # Monochrome CustomTkinter GUI, history modal, shortcuts
+├── utils/
+│   ├── exporter.py              # Markdown builder & file exporter
+│   └── settings.py              # Persistent preferences & session auto-save
+├── scripts/
+│   └── build_macos_app.sh       # Packages dist/Meeting Scribe.app with icon.icns
+├── tests/                       # Pytest unit test suite
+└── setup.sh                     # One-command setup & build script
+```
+
+---
+
+## macOS System Audio Setup
+
+On the first **System Audio** recording, macOS requires **Screen & System Audio Recording** permission:
+
+1. Open **System Settings → Privacy & Security → Screen & System Audio Recording**.
+2. Toggle **ON** the app you launched Meeting Scribe from (**Terminal**, **iTerm**, **VS Code**, or **Meeting Scribe.app**).
+3. Click **`+`** and add `audio/bin/MeetingScribeAudioTap.app` if prompted (Meeting Scribe can reveal it in Finder automatically).
+
+---
+
+## Development & Testing
+
+```bash
+# Run unit tests
+make test       # or: uv run pytest -v
+
+# Build macOS .app bundle
+make app        # or: ./scripts/build_macos_app.sh
+
+# Clean generated artifacts
+make clean
+```
 
 ---
 
 <div align="center">
 
-### Built with ❤️ by [Nina Cunha](https://github.com/maxykoin)
+### Built by [Nina Cunha](https://github.com/cunhanina)
 
 **Data Science · Industrial Automation · Software Engineering**
 
-[![LinkedIn](https://img.shields.io/badge/Connect-LinkedIn-blue?style=for-the-badge&logo=linkedin)](https://www.linkedin.com/in/nscunha/)
-[![GitHub](https://img.shields.io/badge/Follow-GitHub-181717?style=for-the-badge&logo=github)](https://github.com/cunhanina)
+[![LinkedIn](https://img.shields.io/badge/LinkedIn-0A66C2?style=flat-square&logo=linkedin&logoColor=white)](https://www.linkedin.com/in/nscunha/)
+[![GitHub](https://img.shields.io/badge/GitHub-181717?style=flat-square&logo=github&logoColor=white)](https://github.com/cunhanina)
 
 </div>

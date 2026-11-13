@@ -19,6 +19,10 @@ dist/
 
 # Application specific
 debug_meeting_audio.wav
+recordings/
+audio/bin/
+*.wav
+.pytest_cache/
 
 # OS generated files
 .DS_Store
