@@ -7,11 +7,11 @@
 **Privacy-first, 100% local desktop app for transcribing classes, lectures, and meetings into structured study notes.**
 
 [![Python](https://img.shields.io/badge/Python-3.11+-111111?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
+[![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows-111111?style=flat-square&logo=apple&logoColor=white)](#audio-setup-macos--windows)
 [![ASR](https://img.shields.io/badge/ASR-faster--whisper-111111?style=flat-square)](https://github.com/SYSTRAN/faster-whisper)
 [![LLM](https://img.shields.io/badge/LLM-Ollama-111111?style=flat-square)](https://ollama.com/)
 [![uv](https://img.shields.io/badge/Package-uv-111111?style=flat-square)](https://docs.astral.sh/uv/)
 [![CI](https://img.shields.io/github/actions/workflow/status/cunhanina/meeting_scribe/ci.yml?style=flat-square&label=Tests)](https://github.com/cunhanina/meeting_scribe/actions)
-[![Platform](https://img.shields.io/badge/macOS-ScreenCaptureKit-111111?style=flat-square&logo=apple&logoColor=white)](#macos-system-audio-setup)
 
 </div>
 
@@ -70,13 +70,14 @@ uv run main.py
 | Feature | Details |
 | :--- | :--- |
 | **App, Tab/Window & System Audio** | Native `ScreenCaptureKit` helper on macOS (`MeetingScribeAudioTap.app`) can isolate a **single app** (e.g., `App: Safari`) or **single window/tab** (`Tab/Window: Safari — ...`), or capture full system audio. On Windows, native `WASAPI Loopback` (`windows_audio_tap.exe`) and virtual loopback cables (`Stereo Mix`, `VB-Cable`, `Voicemeeter`) are supported out of the box. |
-| **Real-Time Live Transcription** | Streams transcript segments live to the screen as audio is recorded, with Apple Silicon `MPS` and NVIDIA `CUDA` hardware acceleration and offline-first local model caching. |
+| **Real-Time Live Transcription** | Streams transcript segments live to the screen as audio is recorded, with Apple Silicon `MPS` and NVIDIA `CUDA` hardware acceleration, silence skipping, and offline-first local model caching. |
+| **Preserves File Titles Exactly** | Retains your exact session title casing, spaces, and punctuation (`CS101 - Lecture 5 (Graphs).md`) across `.wav` recordings, `.md` exports, and session history—no forced lowercase underscores. |
 | **Class & Meeting AI Modes** | **Lecture Notes** (Overview, Core Concepts, Detailed Notes, Formulas/Examples, Deadlines, Review Questions), **Study Flashcards** (Q&A + Glossary + Exam Topics), **Meeting Summary** (Executive Summary + Action Items table), and **Translate**. |
 | **Long-Lecture Map-Reduce** | Automatically chunks transcripts over 12,000 characters and synthesizes them sequentially so 1–2 hour classes never get silently truncated by local LLM context limits. |
 | **Bilingual & Auto-Detect** | Supports `Auto → EN`, `Auto → PT-BR`, `English`, and `Português (BR)`. |
 | **Non-Blocking Workflow** | Pause/Resume during breaks, load existing `.wav`/`.mp3`/`.m4a`/`.mp4` files, edit transcripts inline, cancel long jobs, and copy or export clean `.md` files. |
 | **Session History & Prefs** | Auto-saves sessions to `~/.meeting_scribe/sessions/` and remembers your preferred models, language, and audio source. |
-| **Minimalist Monochrome UI** | Built with `customtkinter`, `JetBrains Mono` / `SF Mono` typography, styled Markdown headings, live word/segment stats, and a real-time VU meter. |
+| **Minimalist Monochrome UI** | Built with `customtkinter`, platform-aware shortcuts (`⌘` on macOS, `Ctrl+` on Windows), `JetBrains Mono` / `SF Mono` typography, styled Markdown headings, live stats, and a real-time VU meter. |
 
 ---
 
@@ -95,10 +96,11 @@ uv run main.py
 
 ```mermaid
 flowchart LR
-    A["Audio Source\n(ScreenCaptureKit / Mic / Both)"] -->|16 kHz Mono PCM| B["AudioRecorder\n(Resample + Mixer + WAV)"]
-    C["Existing File\n(.mp3 / .m4a / .mp4 / .wav)"] --> D["Transcriber\n(faster-whisper + VAD)"]
-    B --> D
-    D -->|Segments + Timestamps| E["GUI Event Queue\n(50ms Main-Thread Poll)"]
+    A["Audio Source\n(ScreenCaptureKit / WASAPI Loopback / Mic / Both)"] -->|16 kHz Mono PCM| B["AudioRecorder\n(Resample + Mixer + WAV)"]
+    C["Existing File\n(.mp3 / .m4a / .mp4 / .wav)"] --> D["Transcriber\n(faster-whisper + MPS/CUDA/CPU)"]
+    B -->|Live Audio Slices| D
+    B -->|WAV Flush on Stop| D
+    D -->|Live Segments + Preview| E["GUI Event Queue\n(50ms Main-Thread Poll)"]
     E --> F["Summarizer\n(Ollama Streaming + Map-Reduce)"]
     F -->|Styled Markdown| G["Exporter / Session History\n(.md & ~/.meeting_scribe)"]
 ```
@@ -109,30 +111,40 @@ meeting_scribe/
 ├── main.py                      # Application entry point
 ├── audio/
 │   ├── recorder.py              # Sounddevice, scipy 16kHz resampling, mixer, pause/resume
-│   └── macos_audio_tap.swift    # Native macOS ScreenCaptureKit pure system-audio tap
+│   ├── macos_audio_tap.swift    # Native macOS ScreenCaptureKit tap (full system, app, or window)
+│   └── windows_audio_tap.cs     # Native Windows WASAPI loopback tap (compiled via csc.exe)
 ├── ai/
-│   ├── transcriber.py           # faster-whisper wrapper with cancellation support
+│   ├── transcriber.py           # faster-whisper (MPS/CUDA/CPU), live slice buffer & file ASR
 │   └── summarizer.py            # Ollama streaming client + map-reduce for long lectures
 ├── ui/
-│   └── app_window.py            # Monochrome CustomTkinter GUI, history modal, shortcuts
+│   └── app_window.py            # Monochrome CustomTkinter GUI, live preview, shortcuts
 ├── utils/
-│   ├── exporter.py              # Markdown builder & file exporter
+│   ├── exporter.py              # Markdown builder & file exporter (title preservation)
 │   └── settings.py              # Persistent preferences & session auto-save
 ├── scripts/
 │   └── build_macos_app.sh       # Packages dist/Meeting Scribe.app with icon.icns
 ├── tests/                       # Pytest unit test suite
-└── setup.sh                     # One-command setup & build script
+├── setup.sh                     # One-command macOS/Linux setup & build script
+└── setup.bat                    # One-command Windows setup script (uv + csc.exe)
 ```
 
 ---
 
-## macOS System Audio Setup
+## Audio Setup: macOS & Windows
 
-On the first **System Audio** recording, macOS requires **Screen & System Audio Recording** permission:
+### macOS Setup
+On macOS, Meeting Scribe uses Apple's native **ScreenCaptureKit** framework to stream clean digital audio without any third-party kernel extensions or virtual audio cables:
+1. **Full System Audio**: Select `macOS System Audio (Native)` to record everything playing through your speakers/headphones.
+2. **Single Application**: Select `App: Safari`, `App: Google Chrome`, `App: Zoom`, etc. Audio from other apps or notification pings will be completely excluded.
+3. **Single Browser Tab / Window**: Drag your active meeting or lecture tab into its own browser window, click **⟳** to refresh devices, and select `Tab/Window: Safari — <Window Title>`.
+4. **Permissions**: On the first recording, macOS requires **Screen & System Audio Recording** permission in **System Settings → Privacy & Security → Screen & System Audio Recording**. Toggle ON your terminal (or `Meeting Scribe.app`), and allow `audio/bin/MeetingScribeAudioTap.app` when prompted.
 
-1. Open **System Settings → Privacy & Security → Screen & System Audio Recording**.
-2. Toggle **ON** the app you launched Meeting Scribe from (**Terminal**, **iTerm**, **VS Code**, or **Meeting Scribe.app**).
-3. Click **`+`** and add `audio/bin/MeetingScribeAudioTap.app` if prompted (Meeting Scribe can reveal it in Finder automatically).
+### Windows Setup
+On Windows, Meeting Scribe runs natively with full feature parity:
+1. **Native WASAPI Loopback**: Meeting Scribe compiles a zero-dependency C# helper (`windows_audio_tap.exe`) using Windows' built-in .NET compiler (`csc.exe`). It captures the default audio playback endpoint with zero driver installations required.
+2. **Virtual Audio Devices**: If you use virtual routing software (`Stereo Mix`, `VB-Audio Virtual Cable`, `Voicemeeter`), Meeting Scribe automatically discovers and lists them in the **SYSTEM AUDIO DEVICE** dropdown.
+3. **Microphone Capture**: Select your microphone under **MICROPHONE** and choose **Both (System + Mic)** for dual-channel recording with real-time level monitoring.
+4. **Hardware Acceleration**: Windows machines equipped with NVIDIA GPUs automatically leverage `CUDA` for 2–4x faster local transcription. Standard PCs seamlessly fall back to optimized `CPU int8`.
 
 ---
 
