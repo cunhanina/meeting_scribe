@@ -1,21 +1,28 @@
 """
 audio/recorder.py
 -----------------
-Handles audio capture via sounddevice and native macOS ScreenCaptureKit.
+Handles audio capture via sounddevice and native OS helpers:
+- macOS ScreenCaptureKit (full system audio, single app, or single tab/window)
+- Windows WASAPI Loopback (native system audio without virtual cables)
+- Cross-platform virtual loopback devices (BlackHole, Stereo Mix, VB-Cable, Voicemeeter)
+
 Supports three modes: SYSTEM_ONLY, MIC_ONLY, BOTH.
 Resamples hardware sample rates to 16 kHz mono safely, supports pause/resume,
-and saves timestamped WAV files in a dedicated recordings directory.
+exposes live audio slices for real-time transcription, and saves WAV files.
 """
 
 from datetime import datetime
 from enum import Enum
+import json
 import math
 import os
 import queue
+import re
 import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from typing import Callable, Optional
@@ -31,10 +38,13 @@ VIRTUAL_DEVICE_KEYWORDS = (
     "soundflower",
     "loopback",
     "vb-audio",
+    "voicemeeter",
     "cable",
     "stereo mix",
     "what u hear",
+    "wave out",
     "monitor of",
+    "wasapi",
 )
 
 
@@ -42,6 +52,15 @@ def is_virtual_device(name: str) -> bool:
     """Return True if the device name looks like a virtual loopback cable."""
     nl = name.lower()
     return any(kw in nl for kw in VIRTUAL_DEVICE_KEYWORDS)
+
+
+def sanitize_filename(name: str) -> str:
+    """
+    Preserve the user's exact filename (spaces, casing, hyphens, accents)
+    while stripping only characters illegal in macOS/Windows/Linux filenames.
+    """
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "", name).strip().strip(".")
+    return cleaned
 
 
 class AudioSource(Enum):
@@ -59,6 +78,7 @@ class AudioDevice:
         sample_rate: int,
         is_native_system: bool = False,
         is_virtual: bool = False,
+        tap_args: Optional[list[str]] = None,
     ):
         self.index            = index
         self.name             = name
@@ -66,6 +86,7 @@ class AudioDevice:
         self.sample_rate      = sample_rate
         self.is_native_system = is_native_system
         self.is_virtual       = is_virtual
+        self.tap_args         = list(tap_args) if tap_args else []
 
     def __str__(self) -> str:
         return self.name
@@ -86,7 +107,14 @@ def get_macos_audio_tap_path(auto_compile: bool = True) -> Optional[str]:
     raw_bin = os.path.join(root, "audio", "bin", "macos_audio_tap")
     swift_src = os.path.join(root, "audio", "macos_audio_tap.swift")
 
-    if os.path.isfile(app_bin) and os.access(app_bin, os.X_OK):
+    # Recompile if swift source is newer than binary and auto_compile is True
+    src_newer = (
+        os.path.isfile(swift_src)
+        and os.path.isfile(app_bin)
+        and os.path.getmtime(swift_src) > os.path.getmtime(app_bin)
+    )
+
+    if os.path.isfile(app_bin) and os.access(app_bin, os.X_OK) and not (auto_compile and src_newer):
         return app_bin
     if os.path.isfile(raw_bin) and os.access(raw_bin, os.X_OK) and not auto_compile:
         return raw_bin
@@ -94,12 +122,16 @@ def get_macos_audio_tap_path(auto_compile: bool = True) -> Optional[str]:
     if auto_compile and os.path.isfile(swift_src) and shutil.which("swiftc"):
         macos_dir = os.path.join(app_dir, "Contents", "MacOS")
         os.makedirs(macos_dir, exist_ok=True)
+        module_cache = os.path.join(tempfile.gettempdir(), "meeting_scribe_swift_cache")
+        os.makedirs(module_cache, exist_ok=True)
         try:
             subprocess.run(
                 [
                     "swiftc",
                     "-O",
                     "-parse-as-library",
+                    "-module-cache-path",
+                    module_cache,
                     swift_src,
                     "-o",
                     app_bin,
@@ -136,9 +168,104 @@ def get_macos_audio_tap_path(auto_compile: bool = True) -> Optional[str]:
             return app_bin
         except Exception as exc:
             print(f"[Recorder] Failed to compile macOS audio tap: {exc}")
+            if os.path.isfile(app_bin):
+                return app_bin
             return raw_bin if os.path.isfile(raw_bin) else None
 
+    return app_bin if os.path.isfile(app_bin) else None
+
+
+def _find_windows_csc() -> Optional[str]:
+    if sys.platform != "win32":
+        return None
+    windir = os.environ.get("WINDIR", r"C:\Windows")
+    candidates = [
+        os.path.join(windir, "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe"),
+        os.path.join(windir, "Microsoft.NET", "Framework", "v4.0.30319", "csc.exe"),
+    ]
+    for path in candidates:
+        if os.path.isfile(path):
+            return path
+    return shutil.which("csc")
+
+
+def get_windows_audio_tap_path(auto_compile: bool = True) -> Optional[str]:
+    """Return path to the compiled Windows WASAPI loopback executable if available."""
+    if sys.platform != "win32":
+        return None
+
+    root = _project_root()
+    exe_path = os.path.join(root, "audio", "bin", "windows_audio_tap.exe")
+    cs_src = os.path.join(root, "audio", "windows_audio_tap.cs")
+
+    if os.path.isfile(exe_path):
+        return exe_path
+
+    csc = _find_windows_csc()
+    if auto_compile and os.path.isfile(cs_src) and csc:
+        os.makedirs(os.path.dirname(exe_path), exist_ok=True)
+        try:
+            subprocess.run(
+                [csc, "/nologo", "/optimize+", f"/out:{exe_path}", cs_src],
+                check=True,
+                capture_output=True,
+                timeout=30,
+            )
+            if os.path.isfile(exe_path):
+                return exe_path
+        except Exception as exc:
+            print(f"[Recorder] Failed to compile Windows WASAPI tap: {exc}")
+
     return None
+
+
+def get_native_audio_tap_path(auto_compile: bool = True) -> Optional[str]:
+    if sys.platform == "darwin":
+        return get_macos_audio_tap_path(auto_compile=auto_compile)
+    if sys.platform == "win32":
+        return get_windows_audio_tap_path(auto_compile=auto_compile)
+    return None
+
+
+def list_native_shareable_targets(tap_path: Optional[str]) -> list[AudioDevice]:
+    """Query the native helper (--list) for running apps and open browser tabs/windows."""
+    if not tap_path or not os.path.isfile(tap_path):
+        return []
+    devices: list[AudioDevice] = []
+    try:
+        res = subprocess.run(
+            [tap_path, "--list"],
+            capture_output=True,
+            text=True,
+            timeout=2.5,
+            check=False,
+        )
+        if res.returncode != 0 or not res.stdout.strip():
+            return []
+        items = json.loads(res.stdout.strip())
+        if not isinstance(items, list):
+            return []
+        for item in items:
+            kind = str(item.get("kind", ""))
+            target_id = str(item.get("id", ""))
+            name = str(item.get("name", ""))
+            if not kind or not target_id or not name:
+                continue
+            flag = "--app" if kind == "app" else "--window"
+            devices.append(
+                AudioDevice(
+                    index=-1,
+                    name=name,
+                    channels=1,
+                    sample_rate=16_000,
+                    is_native_system=True,
+                    is_virtual=True,
+                    tap_args=[flag, target_id],
+                )
+            )
+    except Exception:
+        pass
+    return devices
 
 
 def list_input_devices() -> list[AudioDevice]:
@@ -166,8 +293,9 @@ def list_input_devices() -> list[AudioDevice]:
 
 def list_system_devices(auto_compile_native: bool = False) -> list[AudioDevice]:
     """
-    List devices suitable for capturing system/PC audio (never physical mics).
-    On macOS, includes native ScreenCaptureKit capture if available.
+    List devices suitable for capturing system/PC audio, individual apps, or tabs/windows.
+    On macOS, includes native ScreenCaptureKit (Full System, per-App, and per-Tab/Window).
+    On Windows, includes native WASAPI Loopback + open windows + virtual loopback cables.
     """
     system_devs: list[AudioDevice] = []
     if sys.platform == "darwin":
@@ -182,8 +310,28 @@ def list_system_devices(auto_compile_native: bool = False) -> list[AudioDevice]:
                     sample_rate=16_000,
                     is_native_system=True,
                     is_virtual=True,
+                    tap_args=[],
                 )
             )
+            if tap_path:
+                system_devs.extend(list_native_shareable_targets(tap_path))
+    elif sys.platform == "win32":
+        tap_path = get_windows_audio_tap_path(auto_compile=auto_compile_native)
+        cs_exists = os.path.isfile(os.path.join(_project_root(), "audio", "windows_audio_tap.cs"))
+        if tap_path or (cs_exists and _find_windows_csc()):
+            system_devs.append(
+                AudioDevice(
+                    index=-1,
+                    name="Windows System Audio (Native WASAPI)",
+                    channels=1,
+                    sample_rate=16_000,
+                    is_native_system=True,
+                    is_virtual=True,
+                    tap_args=[],
+                )
+            )
+            if tap_path:
+                system_devs.extend(list_native_shareable_targets(tap_path))
 
     for dev in list_input_devices():
         if dev.is_virtual:
@@ -224,6 +372,7 @@ class AudioRecorder:
         device: Optional[AudioDevice] = None,
         mic_device: Optional[AudioDevice] = None,
         recordings_dir: str = "recordings",
+        title: str = "",
         on_status: Optional[Callable[[str], None]] = None,
         on_level:  Optional[Callable[[float], None]] = None,
     ):
@@ -238,6 +387,7 @@ class AudioRecorder:
         self._device         = device
         self._mic_device     = mic_device
         self._recordings_dir = recordings_dir
+        self._title          = title.strip()
         self._on_status      = on_status or (lambda _: None)
         self._on_level       = on_level  or (lambda _: None)
 
@@ -245,12 +395,18 @@ class AudioRecorder:
         self._mic_q:     queue.Queue[Optional[np.ndarray]] = queue.Queue()
         self._write_q:   queue.Queue[Optional[np.ndarray]] = queue.Queue()
 
+        self._chunks_lock = threading.Lock()
+        self._recorded_chunks: list[np.ndarray] = []
+        self._total_samples: int = 0
+
         self._wav_path: Optional[str] = None
         self._streams:  list[sd.InputStream] = []
         self._native_proc: Optional[subprocess.Popen] = None
         self._threads:  list[threading.Thread] = []
         self._running   = False
         self._paused    = threading.Event()
+        self._stopped_event = threading.Event()
+        self._stopped_event.set()
 
         self._start_time      = 0.0
         self._pause_started   = 0.0
@@ -261,13 +417,25 @@ class AudioRecorder:
             return
 
         os.makedirs(self._recordings_dir, exist_ok=True)
-        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        self._wav_path = os.path.abspath(
-            os.path.join(self._recordings_dir, f"recording_{stamp}.wav")
-        )
+        stamp = datetime.now().strftime("%Y-%m-%d %H-%M-%S")
+        clean_title = sanitize_filename(self._title)
+        if clean_title:
+            candidate = os.path.join(self._recordings_dir, f"{clean_title}.wav")
+            if os.path.exists(candidate):
+                candidate = os.path.join(self._recordings_dir, f"{clean_title} ({stamp}).wav")
+            self._wav_path = os.path.abspath(candidate)
+        else:
+            self._wav_path = os.path.abspath(
+                os.path.join(self._recordings_dir, f"Recording {stamp}.wav")
+            )
+
+        with self._chunks_lock:
+            self._recorded_chunks.clear()
+            self._total_samples = 0
 
         self._running         = True
         self._paused.clear()
+        self._stopped_event.clear()
         self._start_time      = time.time()
         self._pause_started   = 0.0
         self._paused_duration = 0.0
@@ -287,7 +455,7 @@ class AudioRecorder:
             assert self._device is not None
             try:
                 if self._device.is_native_system:
-                    self._start_native_system_stream(self._primary_q)
+                    self._start_native_system_stream(self._primary_q, self._device.tap_args)
                 else:
                     s = self._open_stream(self._device, self._primary_q)
                     self._streams.append(s)
@@ -308,6 +476,33 @@ class AudioRecorder:
             raise RuntimeError("Failed to open audio device(s):\n" + "\n".join(errors))
 
         self._on_status("recording")
+
+    def get_audio_slice(self, start_sample: int = 0) -> tuple[np.ndarray, int]:
+        """
+        Return (audio_1d_int16_from_start_sample, total_samples_recorded)
+        for real-time live transcription while recording is active.
+        Only concatenates the trailing chunks needed to cover [start_sample, total).
+        """
+        start_sample = max(0, start_sample)
+        with self._chunks_lock:
+            total = self._total_samples
+            if not self._recorded_chunks or start_sample >= total:
+                return np.empty((0,), dtype=np.int16), total
+            needed = total - start_sample
+            tail_chunks: list[np.ndarray] = []
+            collected = 0
+            for chunk in reversed(self._recorded_chunks):
+                tail_chunks.append(chunk)
+                collected += len(chunk)
+                if collected >= needed:
+                    break
+        tail_chunks.reverse()
+        merged = np.concatenate(tail_chunks, axis=0).reshape(-1)
+        return merged[len(merged) - needed :].copy(), total
+
+    def wait_until_stopped(self, timeout: float = 10.0) -> bool:
+        """Wait until stop() has finished flushing and closing the WAV file."""
+        return self._stopped_event.wait(timeout=timeout)
 
     def pause(self) -> None:
         if self._running and not self._paused.is_set():
@@ -343,6 +538,7 @@ class AudioRecorder:
             t.join(timeout=10)
         self._threads.clear()
 
+        self._stopped_event.set()
         self._on_level(0.0)
         self._on_status("stopped")
         return self._wav_path  # type: ignore[return-value]
@@ -368,6 +564,7 @@ class AudioRecorder:
         for t in self._threads:
             t.join(timeout=2)
         self._threads.clear()
+        self._stopped_event.set()
 
     def _stop_streams_and_procs(self) -> None:
         for s in self._streams:
@@ -380,7 +577,10 @@ class AudioRecorder:
 
         if self._native_proc is not None:
             try:
-                self._native_proc.send_signal(signal.SIGTERM)
+                if sys.platform == "win32":
+                    self._native_proc.terminate()
+                else:
+                    self._native_proc.send_signal(signal.SIGTERM)
                 self._native_proc.wait(timeout=3)
             except Exception:
                 try:
@@ -389,21 +589,31 @@ class AudioRecorder:
                     pass
             self._native_proc = None
 
-    def _start_native_system_stream(self, dest_q: "queue.Queue[Optional[np.ndarray]]") -> None:
-        tap_bin = get_macos_audio_tap_path(auto_compile=True)
+    def _start_native_system_stream(
+        self,
+        dest_q: "queue.Queue[Optional[np.ndarray]]",
+        tap_args: Optional[list[str]] = None,
+    ) -> None:
+        tap_bin = get_native_audio_tap_path(auto_compile=True)
         if not tap_bin:
+            if sys.platform == "darwin":
+                raise RuntimeError(
+                    "Native macOS audio tap is not available. Run ./setup.sh or install BlackHole 2ch."
+                )
             raise RuntimeError(
-                "Native macOS audio tap is not available. Run setup.sh or install BlackHole 2ch."
+                "Native Windows WASAPI audio tap is not available. Run setup.bat or enable Stereo Mix."
             )
 
+        cmd = [tap_bin] + (list(tap_args) if tap_args else [])
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
         proc = subprocess.Popen(
-            [tap_bin],
+            cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
+            creationflags=creationflags,
         )
         self._native_proc = proc
 
-        # Wait briefly for READY or ERROR from the Swift helper
         ready_event = threading.Event()
         err_msg: list[str] = []
 
@@ -423,13 +633,15 @@ class AudioRecorder:
 
         ready_event.wait(timeout=4.0)
         if err_msg:
-            raise RuntimeError(
-                f"{err_msg[0]}\n"
-                "Grant 'Screen & System Audio Recording' permission in "
-                "System Settings → Privacy & Security."
-            )
+            if sys.platform == "darwin":
+                raise RuntimeError(
+                    f"{err_msg[0]}\n"
+                    "Grant 'Screen & System Audio Recording' permission in "
+                    "System Settings → Privacy & Security."
+                )
+            raise RuntimeError(err_msg[0])
         if proc.poll() is not None and not ready_event.is_set():
-            raise RuntimeError("macOS system audio capture exited unexpectedly.")
+            raise RuntimeError("Native system audio capture exited unexpectedly.")
 
         chunk_bytes = int(self.SAMPLE_RATE * self.CHUNK_SECONDS) * 2  # int16 = 2 bytes
 
@@ -441,7 +653,6 @@ class AudioRecorder:
                     break
                 if self._paused.is_set():
                     continue
-                # Ensure even byte count for int16
                 usable = len(data) - (len(data) % 2)
                 if usable > 0:
                     arr = np.frombuffer(data[:usable], dtype=np.int16).reshape(-1, 1).copy()
@@ -555,6 +766,10 @@ class AudioRecorder:
                 if chunk is None:
                     break
                 wf.writeframes(chunk.tobytes())
+
+                with self._chunks_lock:
+                    self._recorded_chunks.append(chunk)
+                    self._total_samples += len(chunk)
 
                 if self._source != AudioSource.BOTH:
                     rms = float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2)))

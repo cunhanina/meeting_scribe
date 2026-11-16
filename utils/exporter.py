@@ -6,9 +6,18 @@ Exports transcription and AI notes/summary to a Markdown (.md) file.
 
 from datetime import datetime
 import os
+import re
 from typing import Optional
 
 from ai.transcriber import TranscriptionSegment
+
+
+def sanitize_filename(name: str) -> str:
+    """
+    Preserve the user's exact filename (spaces, casing, hyphens, accents)
+    while stripping only characters illegal in macOS/Windows/Linux filenames.
+    """
+    return re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "", name).strip().strip(".")
 
 
 def build_markdown(
@@ -113,8 +122,12 @@ def export_to_file(
 ) -> str:
     """Write markdown to file and return the absolute path."""
     if output_path is None:
-        now = datetime.now().strftime("%Y%m%d_%H%M%S")
-        output_path = os.path.join(os.path.expanduser("~"), f"notes_{now}.md")
+        clean_title = sanitize_filename(title)
+        if clean_title:
+            output_path = os.path.join(os.path.expanduser("~"), f"{clean_title}.md")
+        else:
+            now = datetime.now().strftime("%Y-%m-%d %H-%M")
+            output_path = os.path.join(os.path.expanduser("~"), f"Meeting Notes {now}.md")
 
     content = build_markdown(
         segments=segments,

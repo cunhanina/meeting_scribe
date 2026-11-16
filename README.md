@@ -23,8 +23,8 @@ Cloud transcription tools compromise privacy, lock features behind subscriptions
 
 **Meeting Scribe** solves this with a minimal, monochrome desktop application that runs **100% locally**:
 
-1. **Captures pure computer audio** on macOS via a native Swift `ScreenCaptureKit` tap (zero microphone bleed, no BlackHole required)—or records microphone / dual-channel audio.
-2. **Transcribes locally** using `faster-whisper` (CTranslate2) with forgiving VAD and real-time segment streaming.
+1. **Captures pure computer audio, single apps, or individual windows/tabs** on macOS via `ScreenCaptureKit` and on Windows via native `WASAPI Loopback` (zero microphone bleed, no virtual cables required)—or records microphone / dual-channel audio.
+2. **Transcribes live in real time** while recording using `faster-whisper` (CTranslate2) with automatic Apple Silicon `MPS` / NVIDIA `CUDA` acceleration and forgiving VAD.
 3. **Synthesizes structured notes** using local **Ollama** models—turning 1–2 hour classes into study-ready Markdown without a single byte leaving your machine.
 
 ---
@@ -37,24 +37,30 @@ Cloud transcription tools compromise privacy, lock features behind subscriptions
   ```bash
   ollama pull llama3.2
   ```
-- **macOS:** Xcode Command Line Tools (`xcode-select --install`) for native system audio capture.
+- **macOS:** Xcode Command Line Tools (`xcode-select --install`) for native system/app/window audio capture.
+- **Windows:** Built-in .NET Framework (`csc.exe`, pre-installed on Windows 10/11) for native WASAPI loopback capture.
 
 ### 2. One-Command Install
 ```bash
 git clone https://github.com/cunhanina/meeting_scribe.git
 cd meeting_scribe
+
+# macOS / Linux:
 chmod +x setup.sh && ./setup.sh
+
+# Windows (Command Prompt / PowerShell):
+setup.bat
 ```
 
-The setup script automatically installs `uv` (if needed), syncs Python dependencies, compiles the native macOS `ScreenCaptureKit` audio tap, and builds a double-clickable **`dist/Meeting Scribe.app`**.
+The setup script automatically installs `uv` (if needed), syncs Python dependencies, compiles the native system audio helper (`ScreenCaptureKit` on macOS, `WASAPI` on Windows), and on macOS builds a double-clickable **`dist/Meeting Scribe.app`**.
 
 ### 3. Launch
 ```bash
 # macOS (double-click or drag to /Applications)
 open "dist/Meeting Scribe.app"
 
-# Or run from terminal
-make run        # or: uv run main.py
+# Or run from terminal (macOS / Windows / Linux)
+uv run main.py
 ```
 
 ---
@@ -63,7 +69,8 @@ make run        # or: uv run main.py
 
 | Feature | Details |
 | :--- | :--- |
-| **Pure System Audio (macOS)** | Native `ScreenCaptureKit` helper (`MeetingScribeAudioTap.app`) captures only PC/class audio with zero mic bleed. Also supports virtual loopback cables (`BlackHole`, `VB-Cable`, `Stereo Mix`) and physical mics with `scipy` 16 kHz resampling. |
+| **App, Tab/Window & System Audio** | Native `ScreenCaptureKit` helper on macOS (`MeetingScribeAudioTap.app`) can isolate a **single app** (e.g., `App: Safari`) or **single window/tab** (`Tab/Window: Safari — ...`), or capture full system audio. On Windows, native `WASAPI Loopback` (`windows_audio_tap.exe`) and virtual loopback cables (`Stereo Mix`, `VB-Cable`, `Voicemeeter`) are supported out of the box. |
+| **Real-Time Live Transcription** | Streams transcript segments live to the screen as audio is recorded, with Apple Silicon `MPS` and NVIDIA `CUDA` hardware acceleration and offline-first local model caching. |
 | **Class & Meeting AI Modes** | **Lecture Notes** (Overview, Core Concepts, Detailed Notes, Formulas/Examples, Deadlines, Review Questions), **Study Flashcards** (Q&A + Glossary + Exam Topics), **Meeting Summary** (Executive Summary + Action Items table), and **Translate**. |
 | **Long-Lecture Map-Reduce** | Automatically chunks transcripts over 12,000 characters and synthesizes them sequentially so 1–2 hour classes never get silently truncated by local LLM context limits. |
 | **Bilingual & Auto-Detect** | Supports `Auto → EN`, `Auto → PT-BR`, `English`, and `Português (BR)`. |

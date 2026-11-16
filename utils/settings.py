@@ -71,8 +71,8 @@ def save_session(
     if not transcript.strip() and not summary.strip():
         return None
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", title.strip()).strip("_").lower() if title.strip() else "session"
-    filename = f"{stamp}_{slug[:40]}.json"
+    clean_title = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "", title.strip()).strip().strip(".") if title.strip() else "Session"
+    filename = f"{stamp} - {clean_title[:50]}.json"
     path = os.path.join(sessions_dir(), filename)
     payload = {
         "title": title.strip() or f"Session {datetime.now().strftime('%Y-%m-%d %H:%M')}",

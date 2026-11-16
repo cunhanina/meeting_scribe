@@ -35,8 +35,9 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
     if command -v swiftc >/dev/null 2>&1; then
         echo "[3/4] Building native macOS ScreenCaptureKit audio tap..."
         APP_DIR="audio/bin/MeetingScribeAudioTap.app"
-        mkdir -p "$APP_DIR/Contents/MacOS"
+        mkdir -p "$APP_DIR/Contents/MacOS" /tmp/meeting_scribe_swift_cache
         swiftc -O -parse-as-library \
+            -module-cache-path /tmp/meeting_scribe_swift_cache \
             audio/macos_audio_tap.swift \
             -o "$APP_DIR/Contents/MacOS/macos_audio_tap" \
             -framework ScreenCaptureKit \

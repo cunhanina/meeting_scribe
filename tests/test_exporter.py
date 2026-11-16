@@ -1,5 +1,10 @@
 from ai.transcriber import TranscriptionSegment
-from utils.exporter import build_markdown, export_to_file
+from utils.exporter import build_markdown, export_to_file, sanitize_filename
+
+
+def test_sanitize_filename():
+    assert sanitize_filename("CS101 - Lecture 5 (Graphs)") == "CS101 - Lecture 5 (Graphs)"
+    assert sanitize_filename('Bad/Name:With*Chars?"<>|') == "BadNameWithChars"
 
 
 def test_build_markdown_with_title_and_override():
@@ -22,7 +27,7 @@ def test_build_markdown_with_title_and_override():
 
 
 def test_export_to_file(tmp_path):
-    out_file = tmp_path / "lecture.md"
+    out_file = tmp_path / "CS101 - Lecture 5.md"
     segs = [TranscriptionSegment(start=10.0, end=20.0, text="Test segment")]
     path = export_to_file(
         segments=segs,

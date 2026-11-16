@@ -27,7 +27,7 @@ from audio.recorder import (
     list_mic_devices,
     list_system_devices,
 )
-from utils.exporter import export_to_file
+from utils.exporter import export_to_file, sanitize_filename
 from utils.settings import list_sessions, load_config, load_session, save_config, save_session
 
 ctk.set_appearance_mode("dark")
@@ -73,14 +73,19 @@ SOURCE_OPTIONS = {
 }
 
 POLL_MS = 50
+_SHORTCUT_PREFIX = "⌘" if sys.platform == "darwin" else "Ctrl+"
+_SHORTCUT_BAR_TEXT = (
+    f"{_SHORTCUT_PREFIX}R Record  ·  {_SHORTCUT_PREFIX}P Pause  ·  "
+    f"{_SHORTCUT_PREFIX}O Load  ·  {_SHORTCUT_PREFIX}S Export"
+)
 TRANSCRIPT_PLACEHOLDER = (
     "MEETING SCRIBE — READY\n"
     "────────────────────────────────────────────────────\n\n"
-    "1. Select System Audio (class audio only), Microphone, or Both.\n"
-    "2. Press RECORD (⌘R) or click LOAD FILE (⌘O) to import a recording.\n"
-    "3. Press PAUSE (⌘P) anytime during class breaks.\n"
+    "1. Select System Audio (Full System, Single App, or Single Tab/Window), Microphone, or Both.\n"
+    f"2. Press RECORD ({_SHORTCUT_PREFIX}R) for live real-time transcription, or LOAD FILE ({_SHORTCUT_PREFIX}O).\n"
+    f"3. Press PAUSE ({_SHORTCUT_PREFIX}P) anytime during class breaks.\n"
     "4. Click PROCESS WITH AI to generate Lecture Notes or Flashcards.\n"
-    "5. Click EXPORT .MD (⌘S) or COPY to save to Notion / Obsidian."
+    f"5. Click EXPORT .MD ({_SHORTCUT_PREFIX}S) or COPY to save to Notion / Obsidian."
 )
 SUMMARY_PLACEHOLDER = "AI study notes or summary will appear here.\n\nTranscribe first, then click PROCESS WITH AI."
 
@@ -426,6 +431,7 @@ class AppWindow(ctk.CTk):
         )
         self._txt_transcription._textbox.configure(spacing1=2, spacing3=4)
         self._txt_transcription._textbox.tag_config("ts", foreground=C_GRAY_400)
+        self._txt_transcription._textbox.tag_config("preview", foreground=C_GRAY_300)
         self._txt_transcription.grid(row=0, column=0, sticky="nsew", padx=40, pady=32)
         self._transcription_placeholder()
 
@@ -456,7 +462,7 @@ class AppWindow(ctk.CTk):
         )
         self._lbl_stats.pack(side="left", padx=24)
         ctk.CTkLabel(
-            stats_bar, text="⌘R Record  ·  ⌘P Pause  ·  ⌘O Load  ·  ⌘S Export",
+            stats_bar, text=_SHORTCUT_BAR_TEXT,
             font=ctk.CTkFont(family="Helvetica Neue", size=10),
             text_color=C_GRAY_400, anchor="e",
         ).pack(side="right", padx=24)
@@ -782,21 +788,37 @@ class AppWindow(ctk.CTk):
     # ── Devices ───────────────────────────────────────────────────────────────
 
     def _refresh_devices(self) -> None:
+        prev_sys = self._combo_device.get()
+        prev_mic = self._combo_mic.get()
+
         self._sys_devices = list_system_devices(auto_compile_native=False)
         self._mic_devices = list_mic_devices()
 
-        sys_names = [d.name for d in self._sys_devices] or ["No virtual device (Install BlackHole)"]
+        if sys.platform == "darwin":
+            fallback_sys = "No system device (Run ./setup.sh or BlackHole)"
+        elif sys.platform == "win32":
+            fallback_sys = "No loopback device (Run setup.bat or Stereo Mix)"
+        else:
+            fallback_sys = "No virtual loopback device found"
+
+        sys_names = [d.name for d in self._sys_devices] or [fallback_sys]
         mic_names = [d.name for d in self._mic_devices] or ["No microphone found"]
 
         self._combo_device.configure(values=sys_names)
-        self._combo_device.set(sys_names[0])
+        if prev_sys in sys_names:
+            self._combo_device.set(prev_sys)
+        else:
+            self._combo_device.set(sys_names[0])
 
         mic_default = mic_names[0]
-        for name in mic_names:
-            nl = name.lower()
-            if "macbook" in nl or "built-in" in nl or "mic" in nl:
-                mic_default = name
-                break
+        if prev_mic in mic_names:
+            mic_default = prev_mic
+        else:
+            for name in mic_names:
+                nl = name.lower()
+                if "macbook" in nl or "built-in" in nl or "mic" in nl or "default" in nl:
+                    mic_default = name
+                    break
         self._combo_mic.configure(values=mic_names)
         self._combo_mic.set(mic_default)
 
@@ -840,7 +862,7 @@ class AppWindow(ctk.CTk):
             self._paused = False
             self._btn_pause.configure(text="PAUSE", text_color=C_WHITE_PURE)
             self._dot.configure(text_color=C_RED)
-            self._set_ready("Recording")
+            self._set_ready("Recording · Live transcribing...")
         else:
             self._recorder.pause()
             self._paused = True
@@ -861,12 +883,21 @@ class AppWindow(ctk.CTk):
             messagebox.showerror("Error", "No microphone found.")
             return
         if source in (AudioSource.SYSTEM_ONLY, AudioSource.BOTH) and sys_device is None:
-            messagebox.showerror(
-                "System Audio Unavailable",
-                "No system audio capture device was found.\n\n"
-                "On macOS, run setup.sh (requires Xcode Command Line Tools) for native capture, "
-                "or install BlackHole 2ch and create a Multi-Output Device in Audio MIDI Setup.",
-            )
+            if sys.platform == "darwin":
+                help_msg = (
+                    "No system audio capture device was found.\n\n"
+                    "Run ./setup.sh (requires Xcode Command Line Tools) for native capture, "
+                    "or install BlackHole 2ch."
+                )
+            elif sys.platform == "win32":
+                help_msg = (
+                    "No system audio capture device was found.\n\n"
+                    "Run setup.bat to build the native Windows WASAPI loopback helper, "
+                    "or enable Stereo Mix / VB-Cable in Windows Sound Settings."
+                )
+            else:
+                help_msg = "No virtual loopback audio device was found."
+            messagebox.showerror("System Audio Unavailable", help_msg)
             return
         if source == AudioSource.BOTH and mic_device is None:
             messagebox.showerror("Error", "Select a valid microphone device.")
@@ -876,8 +907,13 @@ class AppWindow(ctk.CTk):
         self._summary_text   = ""
         self._has_transcript = False
         self._has_summary    = False
-        self._transcription_placeholder()
+        self._transcribe_cancel.clear()
+
+        self._switch_tab("transcription")
+        self._txt_transcription.configure(state="normal")
+        self._txt_transcription.delete("1.0", "end")
         self._summary_placeholder()
+        self._update_stats()
         self._btn_reset.pack_forget()
 
         try:
@@ -885,11 +921,13 @@ class AppWindow(ctk.CTk):
                 source=source,
                 device=sys_device,
                 mic_device=mic_device,
+                title=self._entry_title.get(),
                 on_status=lambda s: self._gui_queue.put(("rec_status", s)),
                 on_level=lambda l: self._gui_queue.put(("audio_level", l)),
             )
             self._recorder.start()
         except (RuntimeError, ValueError) as exc:
+            self._transcription_placeholder()
             msg = str(exc)
             if sys.platform == "darwin" and ("Screen & System Audio" in msg or "TCC" in msg):
                 open_settings = messagebox.askyesno(
@@ -928,7 +966,94 @@ class AppWindow(ctk.CTk):
         self._dot.configure(text_color=C_RED)
         self._lbl_timer.configure(text_color=C_WHITE_PURE)
         self._tick_timer()
-        self._set_ready("Recording")
+        self._set_ready("Recording · Live transcribing...")
+
+        threading.Thread(target=self._live_transcribe_worker, daemon=True).start()
+
+    def _live_transcribe_worker(self) -> None:
+        """
+        Streams transcription segments in real time while recording is active,
+        and flushes the remaining audio tail as soon as STOP is pressed.
+        """
+        recorder = self._recorder
+        if recorder is None:
+            return
+
+        try:
+            whisper_model = self._combo_whisper.get()
+            lang_key = self._combo_language.get()
+            whisper_lang, _ = LANGUAGE_OPTIONS.get(lang_key, (None, "en"))
+            self._transcriber.change_model(whisper_model)
+
+            committed_sample = 0
+            sr = AudioRecorder.SAMPLE_RATE
+            min_step_samples = int(2.8 * sr)
+
+            while self._recording and not self._transcribe_cancel.is_set():
+                time.sleep(1.2)
+                if not self._recording or self._paused:
+                    continue
+
+                audio_slice, total_samples = recorder.get_audio_slice(committed_sample)
+                if len(audio_slice) < min_step_samples:
+                    continue
+
+                slice_duration = len(audio_slice) / float(sr)
+                time_offset = committed_sample / float(sr)
+
+                segs = self._transcriber.transcribe_buffer(
+                    audio_slice,
+                    time_offset=time_offset,
+                    language=whisper_lang,
+                )
+
+                if not segs:
+                    if slice_duration >= 12.0:
+                        committed_sample = max(committed_sample, total_samples - sr)
+                    continue
+
+                new_committed: list[TranscriptionSegment] = []
+                preview_seg: Optional[TranscriptionSegment] = None
+
+                if len(segs) > 1:
+                    new_committed.extend(segs[:-1])
+
+                last_seg = segs[-1]
+                tail_silence = (time_offset + slice_duration) - last_seg.end
+                if tail_silence >= 0.75 or slice_duration >= 12.0:
+                    new_committed.append(last_seg)
+                else:
+                    preview_seg = last_seg
+
+                if new_committed:
+                    committed_sample = max(
+                        committed_sample,
+                        min(total_samples, int(new_committed[-1].end * sr)),
+                    )
+
+                self._gui_queue.put(("live_segments", (new_committed, preview_seg)))
+
+            # Wait for recorder.stop() to finish flushing its final WAV frames and closing the file
+            recorder.wait_until_stopped(timeout=10.0)
+
+            if self._transcribe_cancel.is_set():
+                return
+
+            # Final tail flush of any remaining uncommitted audio
+            audio_slice, _ = recorder.get_audio_slice(committed_sample)
+            final_committed: list[TranscriptionSegment] = []
+            if len(audio_slice) > int(0.25 * sr):
+                time_offset = committed_sample / float(sr)
+                final_committed = self._transcriber.transcribe_buffer(
+                    audio_slice,
+                    time_offset=time_offset,
+                    language=whisper_lang,
+                )
+
+            self._gui_queue.put(("live_finalize", (final_committed, recorder._wav_path)))
+        except Exception as exc:
+            traceback.print_exc()
+            self._gui_queue.put(("error", f"Live transcription error: {exc}"))
 
     def _stop_recording(self) -> None:
         if not self._recorder:
@@ -948,12 +1073,12 @@ class AppWindow(ctk.CTk):
             self.after_cancel(self._timer_job)
             self._timer_job = None
 
-        self._set_streaming_busy("Finalizing audio...")
+        self._set_streaming_busy("Finalizing live transcription...")
 
         def worker():
             try:
                 wav_path = self._recorder.stop()  # type: ignore[union-attr]
-                self._gui_queue.put(("recording_done", wav_path))
+                self._wav_path = wav_path
             except Exception as exc:
                 traceback.print_exc()
                 self._gui_queue.put(("error", f"Stop failed: {exc}"))
@@ -1102,8 +1227,11 @@ class AppWindow(ctk.CTk):
             return
 
         title = self._entry_title.get().strip()
-        slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", title).strip("_").lower() if title else "notes"
-        default_name = f"{slug}_{time.strftime('%Y%m%d_%H%M%S')}.md"
+        clean_title = sanitize_filename(title)
+        if clean_title:
+            default_name = f"{clean_title}.md"
+        else:
+            default_name = f"Meeting Notes {time.strftime('%Y-%m-%d %H-%M')}.md"
 
         path = filedialog.asksaveasfilename(
             defaultextension=".md",
@@ -1164,8 +1292,42 @@ class AppWindow(ctk.CTk):
             self._update_vu(self._audio_level)
         elif event == "recording_done":
             self._start_transcription(str(payload))
+        elif event == "live_segments":
+            new_committed, preview_seg = payload
+            self._clear_preview_segment()
+            for seg in new_committed:
+                self._segments.append(seg)
+                self._append_segment(seg)
+            if preview_seg is not None:
+                self._set_preview_segment(preview_seg)
+            self._update_stats()
+        elif event == "live_finalize":
+            final_committed, wav_path = payload
+            self._clear_preview_segment()
+            for seg in final_committed:
+                self._segments.append(seg)
+                self._append_segment(seg)
+            self._has_transcript = bool(self._segments)
+            self._update_stats()
+            if not self._has_transcript and wav_path and os.path.isfile(str(wav_path)):
+                # Very short clip fallback: run standard file transcription
+                self._start_transcription(str(wav_path))
+            elif not self._has_transcript:
+                self._transcription_placeholder()
+                self._set_ready("No speech detected")
+            else:
+                save_session(
+                    title=self._entry_title.get(),
+                    transcript=self._get_transcript_text(),
+                    summary=self._summary_text,
+                    mode=self._combo_mode.get(),
+                    language=self._combo_language.get(),
+                )
+                self._set_ready(f"Done — {len(self._segments)} segments")
         elif event == "segment":
             self._append_segment(payload)
+            self._segments.append(payload)
+            self._update_stats()
         elif event == "transcription_done":
             self._segments = list(payload)
             self._has_transcript = bool(self._segments)
@@ -1219,6 +1381,23 @@ class AppWindow(ctk.CTk):
             print(f"[Error] {payload}", file=sys.stderr)
             self._set_ready(f"Error: {payload}")
             messagebox.showerror("Error", str(payload))
+
+    def _clear_preview_segment(self) -> None:
+        tb = self._txt_transcription._textbox
+        ranges = tb.tag_ranges("preview")
+        if ranges:
+            tb.delete(ranges[0], ranges[-1])
+
+    def _set_preview_segment(self, seg: TranscriptionSegment) -> None:
+        self._has_transcript = True
+        ts = f"[{seg.format_timestamp(seg.start)}]"
+        prefix = f"**{ts} {seg.speaker}:** " if seg.speaker else f"**{ts}** "
+        tb = self._txt_transcription._textbox
+        start_idx = self._txt_transcription.index("end-1c")
+        self._txt_transcription.insert("end", prefix + seg.text + " ...\n\n")
+        end_idx = self._txt_transcription.index("end-1c")
+        tb.tag_add("preview", start_idx, end_idx)
+        self._txt_transcription.see("end")
 
     def _append_segment(self, seg: TranscriptionSegment) -> None:
         self._has_transcript = True
